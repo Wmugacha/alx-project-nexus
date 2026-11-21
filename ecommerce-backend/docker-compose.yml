@@ -3,11 +3,14 @@ services:
     build: .
     container_name: django_app2
     # Switched from development runserver to Gunicorn for production
-    command: gunicorn ecommerce_project.wsgi:application --bind 0.0.0.0:8000
+    # One worker fits the shared 1 GB server; threads handle concurrent requests
+    command: gunicorn ecommerce_project.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 2 --timeout 60
+    restart: unless-stopped
     volumes:
       - .:/app
     ports:
-      - "8002:8000" # Mapped to host port 8002 so Nginx can route traffic here
+    # Localhost only: the public reaches the API through Caddy (HTTPS on 443)
+      - "127.0.0.1:8002:8000"
     environment:
       - STRIPE_PUBLISHABLE_KEY=${STRIPE_PUBLISHABLE_KEY}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
@@ -22,6 +25,7 @@ services:
   rabbitmq_app2:
     image: rabbitmq:3-management
     container_name: rabbitmq_app2
+    restart: unless-stopped
     # Host port mappings removed for security and to prevent server conflicts.
     # It remains fully accessible to your web and worker containers internally.
     healthcheck:
@@ -35,6 +39,9 @@ services:
   redis_app2:
     image: redis:alpine
     container_name: redis_app2
+    restart: unless-stopped
+    # Shared with Agritech, which uses DB 1 (Nexus uses DB 0). Cap memory so a backlog can't eat the server.
+    command: redis-server --maxmemory 64mb --maxmemory-policy noeviction
     # Removed host mapping "6379:6379" because Project 1 is already using it on the host.
     # It will still operate on 6379 internally for this specific project.
     volumes:
@@ -45,7 +52,9 @@ services:
   celery_worker_app2:
     build: .
     container_name: celery_worker_app2
-    command: celery -A ecommerce_project worker --loglevel=info
+    # One child process instead of one per CPU, to save memory on the shared server
+    command: celery -A ecommerce_project worker --loglevel=info --concurrency=1
+    restart: unless-stopped
     volumes:
       - .:/app
     env_file: .env
@@ -58,12 +67,15 @@ services:
   flower_app2:
     image: mher/flower
     container_name: celery_flower_app2
+    # Only started on demand (docker compose --profile monitoring up -d): saves memory,
+    # and Flower has no login, so it must never be public
+    profiles: ["monitoring"]
     environment:
       # Updated broker URL to match the new rabbitmq container name
       - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq_app2:5672//
       - CELERY_FLOWER_URL=http://0.0.0.0:5555
     ports:
-      - "5555:5555" # Exposes Flower to the outside world
+      - "127.0.0.1:5555:5555" # Reach it with an SSH tunnel: ssh -L 5555:localhost:5555 <server>
     depends_on:
       - rabbitmq_app2
       - celery_worker_app2
