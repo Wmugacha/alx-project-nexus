@@ -192,6 +192,11 @@ ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '127.0.0.1,localhost').split(','
 CORS_ALLOWED_ORIGINS = os.environ.get('CORS_ALLOWED_ORIGINS', 'http://localhost:3000').split(',')
 CSRF_TRUSTED_ORIGINS = os.environ.get('CSRF_TRUSTED_ORIGINS', 'http://localhost:3000').split(',')
 
+# Caddy terminates HTTPS and forwards X-Forwarded-Proto: https. Trusting it makes
+# request.is_secure() true so Swagger and redirects use https URLs. Safe because the
+# app's port is bound to 127.0.0.1 and only Caddy can reach it.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
 
 # Celery Configuration
