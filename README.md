@@ -1,263 +1,214 @@
-# 🛒 E-Commerce Backend
+# 🛒 E-Commerce Backend (ALX Project Nexus)
 
-A robust, scalable, and secure backend system built with Django and PostgreSQL to power an e-commerce product catalog. This project is part of my ALX Project Nexus submission and demonstrates practical application of backend engineering principles learned during the ProDev Backend Engineering Program. It's designed to be the core API for a modern e-commerce platform.
+A REST API for an online store, built with Django, Django REST Framework and PostgreSQL. It covers the full buying flow: product catalogue, cart, checkout, payment through Stripe Checkout, and order updates from Stripe webhooks. It is my capstone for the ALX ProDev Backend Engineering program.
 
-## Project Overview
+**Live API docs:** [shop.wilfredmugacha.com/swagger/](https://shop.wilfredmugacha.com/swagger/) (ReDoc at [/redoc/](https://shop.wilfredmugacha.com/redoc/))
 
-This backend simulates a real-world e-commerce application, providing comprehensive APIs for:
+## Highlights
 
-- Custom User Authentication & Authorization (JWT)
-- Product & Category Management with advanced querying
-- Shopping Cart & Order Management
-- Payment Processing with Stripe Checkout Sessions
-- Robust Webhook Handling for asynchronous payment updates
-- Background Task Processing (Celery & RabbitMQ) for efficiency
-- Caching (Redis) for performance
-- Interactive API Documentation (Swagger/OpenAPI)
+- **JWT authentication** with a custom user model that logs in by email.
+- **Catalogue** with categories, products, variants (size, colour, price, stock) and product images, with filtering, search, ordering and pagination.
+- **Cart to order checkout** in a single database transaction, with a snapshot of each item's price and of the shipping address.
+- **Stripe Checkout Sessions** for payment, and a **signature-verified webhook** that marks the order and payment as paid.
+- **Stock and order totals kept in sync by Django signals**, covered by 11 integration tests.
+- **Celery worker** (RabbitMQ broker, Redis result backend) for the order confirmation task.
+- **Deployed with Docker Compose** on a GCP VPS behind Caddy (automatic HTTPS), with a Supabase PostgreSQL database.
 
-The application is containerized with Docker and deployed to Railway, utilizing continuous integration for automated deployments.
-
-## Technologies Used
-
-- **Python + Django** — Core backend web framework
-- **PostgreSQL** — Primary relational database
-- **Django REST Framework (DRF)** — Powerful toolkit for building RESTful APIs
-- **Django Simple JWT** — Secure, token-based authentication (JWT)
-- **drf-yasg** — Automatic generation of interactive Swagger/OpenAPI documentation
-- **Stripe** — Leading payment gateway for handling payments and webhooks (specifically Stripe Checkout Sessions)
-- **Celery + RabbitMQ** — Distributed task queue for asynchronous background processing
-- **Redis** — In-memory data store for caching and as Celery broker/backend
-- **Docker** — Containerization for isolated and consistent development/production environments
-- **Whitenoise** — Efficient static file serving in production (for Django Admin and Swagger UI assets)
-- **Django Extensions** — Provides useful extensions like runscript for seeding
-- **GitHub Actions** — CI/CD pipeline for automated testing and deployment to Railway
-
-## Key Features
-
-### Core API Endpoints
-
-- **User Management**: Registration, JWT-based login, and profile management.
-- **Product & Category Management**: Full CRUD operations for products, product variants, and categories.
-- **Shopping Cart**: Add, update, and remove items from a user's cart.
-- **Order Management**: Create orders from carts, with detailed order item and shipping address snapshots.
-- **Shipping Addresses**: Manage multiple shipping addresses per user.
-
-### Advanced API Querying
-
-- **Filtering**: Products by category, name, active status, etc.
-- **Sorting**: Products by various criteria (e.g., price, creation date).
-- **Pagination**: Efficient retrieval of large datasets.
-
-### Payment Integration
-
-- **Stripe Checkout Sessions**: Seamless and secure payment flow via Stripe's hosted checkout page.
-- **Stripe Webhook Handling**: Asynchronous updates for payment success/failure, ensuring order fulfillment reliability.
-- **Secure handling of sensitive payment information** (handled by Stripe).
-
-### API Documentation
-
-- **Swagger UI**: Interactive and auto-generated API documentation available at the `/swagger/` endpoint, providing a clear interface for testing and understanding all API capabilities.
-- **Redoc**: Alternative documentation at `/redoc/`.
-
-### Asynchronous Task Processing
-
-- **Celery & RabbitMQ**: Offloads resource-intensive tasks, such as sending order confirmation emails, to background workers.
-- **Redis**: Used as the result backend for Celery, storing task results and metadata.
-
-## Project Structure
+## Architecture
 
 ```
-
-ecommerce\_backend/
-├── ecommerce\_project/            # Main Django project settings and URL configurations
-├── store/                        # Core e-commerce logic: Products, Categories, Carts, Orders, Payments, Webhooks
-│   ├── migrations/
-│   ├── models.py
-│   ├── views.py
-│   ├── serializers.py
-│   ├── urls.py
-│   ├── tasks.py
-│   ├── admin.py
-│   └── management/
-│       └── commands/
-│           └── seed.py           # Database seeding script (Django management command)
-├── users/                        # User authentication and custom user model
-│   ├── migrations/
-│   ├── models.py
-│   ├── views.py
-│   ├── serializers.py
-│   ├── urls.py
-│   └── admin.py
-├── staticfiles/                  # Collected static files (Django Admin, drf-yasg assets)
-├── .env.example                  # Example for local environment variables
-├── Dockerfile                    # Docker build instructions for the application
-├── docker-compose.yml            # Defines services for local development (PostgreSQL, RabbitMQ, Redis, Celery)
-├── requirements.txt              # Python dependencies
-├── manage.py                     # Django management utility
-└── README.md                     # This file
-
+                 HTTPS (Caddy, Let's Encrypt)
+Client ───────────────▶ shop.wilfredmugacha.com
+                               │
+                               ▼  127.0.0.1:8002
+                    ┌──────────────────────┐        ┌───────────────────┐
+                    │ Django + Gunicorn    │───────▶│ Supabase Postgres │
+                    │ (web container)      │        └───────────────────┘
+                    └──────────┬───────────┘
+              task (AMQP)      │        ▲ webhook (checkout.session.completed)
+                    ┌──────────▼───────┐│
+                    │ RabbitMQ         ││        ┌────────┐
+                    └──────────┬───────┘└────────│ Stripe │
+                    ┌──────────▼───────┐         └────────┘
+                    │ Celery worker    │──▶ Redis (task results)
+                    └──────────────────┘
 ```
 
-## 🛠️ Installation & Setup (Local Development)
+The stack is tuned for a small server: one Gunicorn worker with two threads, one Celery process, a 64 MB cap on Redis, and no service ports open to the internet except Caddy's.
 
-To get the project running on your local machine for development:
+## Features
 
-1. Clone the repository:
+### Users and authentication
+- Register with `POST /api/users/register/`, then get an access and refresh token pair from `POST /api/token/` with your email and password.
+- Access tokens last 60 minutes and refresh tokens 1 day. Send them as `Authorization: Bearer <token>`.
+- `GET /api/users/` returns only the signed-in user's own profile.
+
+### Catalogue
+- Categories (with parent categories), products, product variants and product images.
+- Anyone can read the catalogue. Only staff users can create, update or delete catalogue items.
+- Filters, for example:
+  - products: `?category=<slug>&brand=<name>&is_available=true&search=<text>`
+  - variants: `?product=<slug>&size=M&color=red&min_price=10&max_price=50&ordering=price`
+- Paginated responses: products, variants and orders return 20 per page and accept `?page_size=` up to 100; other lists return 10 per page.
+
+### Cart, checkout and orders
+- Adding a variant that is already in the cart increases its quantity instead of adding a duplicate line. The price at the time of adding is stored.
+- `POST /api/store/orders/checkout/` with `cart_id` and `shipping_address_id`:
+  1. checks the cart and stock,
+  2. creates the order, its items and a copy of the shipping address, and a pending payment, all in one transaction,
+  3. creates a Stripe Checkout Session and returns its `checkout_url` for the client to redirect to.
+- Users only ever see their own carts, orders, payments and addresses.
+- Signals keep the data consistent: the order total is recalculated when items change, stock goes down when an item is ordered and back up when it is removed or the order is cancelled (never twice), and the cart is marked checked out once its order exists.
+
+### Payments (Stripe)
+- `POST /api/stripe-webhook/` verifies the `Stripe-Signature` header with the webhook secret and rejects anything that fails.
+- On `checkout.session.completed` it marks the payment as succeeded and the order as paid, saves the Stripe payment intent ID, and queues the order confirmation task on Celery.
+- After paying, Stripe redirects the customer to simple `/payment-success/` or `/payment-cancelled/` pages (set by `FRONTEND_URL`).
+
+### Reviews
+- Customers can review products. A review is flagged as a verified purchase when the reviewer has a paid, shipped or delivered order for that product. Reviews can be filtered by product, rating and approval, and searched.
+
+## API endpoints
+
+All store routes are under `/api/store/` and support the usual list, create, retrieve, update and delete actions unless noted.
+
+| Endpoint | Methods | Description |
+| --- | --- | --- |
+| `/` | GET | Redirects to Swagger UI |
+| `/admin/` | GET | Django admin |
+| `/api/users/register/` | POST | Create an account |
+| `/api/token/` | POST | Log in (email and password), returns access and refresh tokens |
+| `/api/token/refresh/` | POST | Get a new access token |
+| `/api/users/` | GET | Your own profile (`/api/users/<id>/` to update it) |
+| `/api/store/categories/` | GET, POST | Categories (writes are staff only) |
+| `/api/store/products/` | GET, POST | Products (writes are staff only) |
+| `/api/store/product-variants/` | GET, POST | Variants with price and stock (writes are staff only) |
+| `/api/store/product-images/` | GET, POST | Product images (writes are staff only) |
+| `/api/store/carts/` | GET, POST | Your carts |
+| `/api/store/cart-items/` | GET, POST | Add, update or remove cart items |
+| `/api/store/shipping-addresses/` | GET, POST | Your saved addresses |
+| `/api/store/orders/` | GET | Your orders, filterable by status and date |
+| `/api/store/orders/checkout/` | POST | Turn a cart into an order and start Stripe Checkout |
+| `/api/store/order-items/` | GET | Items in your orders |
+| `/api/store/order-shipping-addresses/` | GET | Address snapshots stored with your orders |
+| `/api/store/payments/` | GET | Your payments |
+| `/api/store/reviews/` | GET, POST | Product reviews |
+| `/api/stripe-webhook/` | POST | Stripe webhook (signature verified) |
+| `/swagger/`, `/redoc/`, `/swagger.json` | GET | API documentation and OpenAPI schema |
+
+## Tech stack
+
+- Python 3.11, Django 4.2, Django REST Framework, Simple JWT, django-filter, drf-yasg
+- PostgreSQL (Supabase in production)
+- Stripe (Checkout Sessions and webhooks)
+- Celery 5 with RabbitMQ as the broker and Redis as the result backend
+- Gunicorn, WhiteNoise for static files, Docker Compose, Caddy
+
+## Project structure
+
+```
+alx-project-nexus/
+├── .github/workflows/keep-supabase-alive.yml   # daily query so the free Supabase database doesn't pause
+└── ecommerce-backend/
+    ├── ecommerce_project/        # settings, URLs, Celery app
+    ├── store/                    # catalogue, cart, orders, payments, reviews
+    │   ├── views.py              # viewsets, checkout action, Stripe webhook
+    │   ├── signals.py            # order totals, stock and cart status
+    │   ├── tasks.py              # Celery order confirmation task
+    │   ├── filters.py, permissions.py, pagination.py
+    │   ├── tests.py              # signal integration tests
+    │   └── management/commands/seed.py   # fake data for development
+    ├── users/                    # custom user model (email login), registration
+    ├── Dockerfile
+    ├── docker-compose.yml        # web, Celery worker, RabbitMQ, Redis (+ optional Flower)
+    └── requirements.txt
+```
+
+## Running it locally
+
+You need Docker and a PostgreSQL database. Compose does not start a database: point `DATABASE_URL` at a local Postgres or a free Supabase project.
+
+1. Clone the repo and go into the app folder:
 
    ```bash
-   git clone [https://github.com/Wmugacha/alx-project-nexus.git](https://github.com/Wmugacha/alx-project-nexus.git)
+   git clone https://github.com/Wmugacha/alx-project-nexus.git
    cd alx-project-nexus/ecommerce-backend
    ```
 
-2. Set up a Python virtual environment:
-
-   ```bash
-   python -m venv venv
-   source venv/bin/activate    # On Windows: `venv\Scripts\activate`
-   ```
-
-3. Install Python dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. Create a `.env` file:  
-   Create a file named `.env` in the `ecommerce_backend/ecommerce_project/` directory (where `settings.py` is located) and add your local environment variables.
-
-   For local PostgreSQL, you might use something like:
+2. Create `ecommerce-backend/.env` (next to `manage.py`):
 
    ```bash
    DEBUG=True
-   SECRET_KEY=your_very_secret_key_for_local_dev
-   DATABASE_URL=postgres://user:password@localhost:5432/mydatabase
-   STRIPE_SECRET_KEY=sk_test_YOUR_STRIPE_TEST_SECRET_KEY
-   STRIPE_PUBLISHABLE_KEY=pk_test_YOUR_STRIPE_TEST_PUBLISHABLE_KEY
-   STRIPE_WEBHOOK_SECRET=whsec_YOUR_STRIPE_TEST_WEBHOOK_SECRET # From Stripe Dashboard for local webhook
-   FRONTEND_URL=http://localhost:3000 # Or your local frontend URL
+   SECRET_KEY=change-me
+   DATABASE_URL=postgres://user:password@host.docker.internal:5432/nexus
+   ALLOWED_HOSTS=127.0.0.1,localhost
+   CSRF_TRUSTED_ORIGINS=http://localhost:8002
+   CORS_ALLOWED_ORIGINS=http://localhost:3000
+   FRONTEND_URL=http://localhost:8002
+   STRIPE_SECRET_KEY=sk_test_...
+   STRIPE_PUBLISHABLE_KEY=pk_test_...
+   STRIPE_WEBHOOK_SECRET=whsec_...
    ```
 
-5. Start Docker Compose services (PostgreSQL, RabbitMQ, Redis):
+3. Create the Docker network once (the compose file expects it), then start the stack:
 
    ```bash
-   docker compose up --build
+   docker network create portfolio-network
+   docker compose up -d --build
    ```
 
-   This will spin up the necessary services in Docker containers.
-
-6. Apply database migrations:
+4. Create and apply the migrations (migration files are not committed yet, see the roadmap), then add an admin user and sample data:
 
    ```bash
-   python manage.py migrate
+   docker compose exec web python manage.py makemigrations users store
+   docker compose exec web python manage.py migrate
+   docker compose exec web python manage.py createsuperuser
+   docker compose exec web python manage.py seed
    ```
 
-7. Create a superuser (for Django Admin access):
+5. Open http://localhost:8002/swagger/.
 
-   ```bash
-   python manage.py createsuperuser
-   ```
+To test payments locally, forward Stripe events with the Stripe CLI and put the secret it prints in `STRIPE_WEBHOOK_SECRET`:
 
-8. Seed the database with sample data:
+```bash
+stripe listen --forward-to localhost:8002/api/stripe-webhook/
+```
 
-   ```bash
-   python manage.py seed
-   ```
+To watch Celery tasks, start Flower with `docker compose --profile monitoring up -d` and open http://localhost:5555. It has no login, so it only listens on localhost.
 
-9. Run the Django development server:
+## Tests
 
-   ```bash
-   python manage.py runserver
-   ```
+```bash
+docker compose exec web python manage.py test
+```
 
-Your API should now be running locally at `http://127.0.0.1:8000/`.
+The suite has 11 integration tests for the signals: order totals, stock going down and back up (including partial quantity changes and repeated cancellations), cart checkout status, and verified-purchase reviews. The Stripe flow was tested by hand with Stripe test cards and the Stripe CLI.
 
-## Deployment (AWS & Supabase)
+## Deployment
 
-This backend is continuously deployed using an AWS instance and Supabase.
+- **Server:** a GCP VPS running the stack with Docker Compose.
+- **HTTPS:** Caddy terminates TLS for `shop.wilfredmugacha.com` with automatic Let's Encrypt certificates and proxies to Gunicorn on `127.0.0.1:8002`. Django trusts Caddy's `X-Forwarded-Proto` header, so it knows requests came in over HTTPS. DNS is on Cloudflare.
+- **Database:** Supabase PostgreSQL. A GitHub Actions workflow runs `SELECT 1` every day so the free database is not paused for inactivity.
+- **Secrets:** kept in a `.env` file on the server only, never in the repo.
+- **Stripe:** the webhook endpoint `https://shop.wilfredmugacha.com/api/stripe-webhook/` is registered in the Stripe Dashboard (test mode).
 
-- **Database**: Leverages Supabase for a fully managed, scalable PostgreSQL database.
-- **Containerization & Orchestration**: The application stack (Django Web App, Celery Worker, RabbitMQ, and Redis) is containerized and orchestrated using Docker Compose directly on an AWS instance.
-- **Automatic Deployments**: GitHub Actions CI/CD pipeline automates testing and deployment to the AWS environment.
-- **Environment Variables**: All sensitive keys and configurations (e.g., `DATABASE_URL`, `SECRET_KEY`, Stripe keys) are securely managed on the AWS instance and injected into the containers.
+## Roadmap
 
-**Live API Documentation:** Access the interactive Swagger UI for the deployed application at:
-[API Documentation](https://shop.wilfredmugacha.com/swagger/)
+- Commit the migration files so a fresh clone can run `migrate` directly.
+- Add a GitHub Actions workflow that runs the tests on every push.
+- Add API tests for checkout and the webhook, alongside the signal tests.
+- Configure an email backend so the order confirmation task sends real emails, and queue it only after the transaction commits.
+- Replace `print` calls with structured logging.
+- Handle more Stripe events, such as expired sessions and refunds.
 
-## Authentication (JWT) Workflow
+## What I learned
 
-The API uses JWT (JSON Web Tokens) for secure authentication.
+- Designing a REST API end to end with Django and DRF, including permissions that scope every query to the signed-in user.
+- Integrating Stripe Checkout and treating the webhook, not the redirect, as the source of truth for payment.
+- Keeping related data consistent with transactions and signals.
+- Running a small production stack on limited hardware: Docker Compose, Gunicorn tuning, Caddy for HTTPS, and a managed Postgres.
 
-- **Register a User**: Use the `POST /api/users/register/` endpoint to create a new user account.
-- **Obtain Access & Refresh Tokens**: Send a `POST` request to `/api/token/` (or `/api/token/pair/`) with your email and password. The response will provide an access token (short-lived) and a refresh token (longer-lived).
-- **Authorize API Requests**: Include the access token in the `Authorization` header of all subsequent protected API requests:
-  ```bash
-  Authorization: Bearer <your-access-token>
-  ```
+## Author
 
-In Swagger UI, use the "Authorize" button at the top to set this header for all requests.
-
-- **Refresh Token**: When the access token expires, use the refresh token with a `POST` request to `/api/token/refresh/` to obtain a new access token.
-
-## API Endpoints Overview
-
-| Endpoint                 | Method        | Description                                |
-| ------------------------ | ------------- | ------------------------------------------ |
-| `/`                      | GET           | Redirects to Swagger UI documentation      |
-| `/admin/`                | GET           | Django Admin panel                         |
-| `/api/users/register/`   | POST          | Register a new user                        |
-| `/api/users/me/`         | GET/PUT/PATCH | Retrieve/Update authenticated user profile |
-| `/api/store/categories/` | GET/POST      | List/Create categories                     |
-| `/api/store/products/`   | GET/POST      | List/Create products                       |
-| `/api/store/carts/`      | GET/POST      | List/Create carts                          |
-| `/api/stripe-webhook/`   | POST          | Stripe webhook handler for payment events  |
-| `/swagger/`              | GET           |                                            |
-
-Interactive API documentation (Swagger UI) |
-
-## Optimization Techniques Implemented
-
-- **Database Indexing**: Strategic use of database indexes on frequently queried fields to speed up data retrieval.
-- **Query Optimization**: Utilizing Django ORM's `select_related` and `prefetch_related` to minimize database queries for related objects.
-- **Background Tasks**: Offloading long-running or non-critical operations to Celery, preventing API blocking and improving user experience.
-
-## Testing
-
-- **API Endpoints**: Thoroughly tested using Postman for individual requests and Swagger UI for interactive exploration and automated request generation.
-- **Payment Flow**: Tested end-to-end with Stripe's test card numbers and simulated payment events from the Stripe Dashboard and Stripe CLI.
-- **Webhooks**: Verified robust webhook handling by simulating various Stripe events using the `stripe trigger` command and monitoring application logs on Railway.
-
-## Version Control & Workflow
-
-- **Atomic Commits**: Maintaining a history of small, self-contained changes with descriptive commit messages.
-- **Feature-Branch Workflow**: Development occurs on dedicated feature, fix, or performance branches (feat/, fix/, perf/ prefixes) to ensure a clean main branch.
-- **Organized Codebase**: Adhering to Django conventions and clear naming for maintainability.
-- **.gitignore**: Properly configured to exclude sensitive information and unnecessary files from the repository.
-
-## Lessons Learned
-
-- **End-to-End REST API Architecture**: Gained deep insight into designing and implementing a complete RESTful API with Django and DRF.
-- **Secure Authentication & Authorization**: Mastered JWT token-based authentication and implementing permission layers.
-- **Payment Workflows & Webhook Handling**: Understood the complexities of integrating a payment gateway like Stripe, including the critical role of secure webhook processing and `checkout.session.completed` events for order fulfillment.
-- **Static File Serving in Production**: Emphasized the importance of Whitenoise and `collectstatic` for serving static assets in a deployed Django application.
-- **Dockerized Development & Deployment**: Gained hands-on experience in containerizing a Django application and deploying it to a PaaS like Railway, including debugging common deployment issues (e.g., database migrations, environment variables, static files).
-- **API Documentation Standards**: Appreciated the value of auto-generated, interactive API documentation for clarity and collaboration.
-
-## 👤 Author
-
-Wilfred Mugacha
-Backend Developer | ALX ProDev Graduate
-[LinkedIn](https://www.linkedin.com/in/wilfredmugacha) | [Email](mailto:wilfredmugacha@gmail.com)
-
-## 📌 Project Status
-
-- ✅ Custom User Authentication (JWT)
-- ✅ Products & Categories CRUD
-- ✅ Product Variants & Shipping Addresses
-- ✅ Pagination, Filtering & Sorting
-- ✅ PostgreSQL Optimization & Migrations
-- ✅ Stripe Checkout Session Integration
-- ✅ Robust Stripe Webhook Handling
-- ✅ Redis Caching Setup
-- ✅ Swagger/OpenAPI Documentation
-- ✅ Dockerized Development & Deployment to Railway
-- ✅ Continuous Deployment
+**Wilfred Mugacha**, Backend Developer, ALX ProDev graduate
+[GitHub](https://github.com/Wmugacha) · [LinkedIn](https://www.linkedin.com/in/wilfredmugacha) · [Email](mailto:wilfredmugacha@gmail.com)
