@@ -11,7 +11,7 @@ A REST API for an online store, built with Django, Django REST Framework and Pos
 - **Cart to order checkout** in a single database transaction, with a snapshot of each item's price and of the shipping address.
 - **Stripe Checkout Sessions** for payment, and a **signature-verified webhook** that marks the order and payment as paid.
 - **Stock and order totals kept in sync by Django signals**, covered by 11 integration tests.
-- **Celery worker** (RabbitMQ broker, Redis result backend) for the order confirmation task.
+- **Celery worker** with Redis as broker and result backend, for the order confirmation task.
 - **Deployed with Docker Compose** on a GCP VPS behind Caddy (automatic HTTPS), with a Supabase PostgreSQL database.
 
 ## Architecture
@@ -25,16 +25,17 @@ Client ───────────────▶ shop.wilfredmugacha.com
                     │ Django + Gunicorn    │───────▶│ Supabase Postgres │
                     │ (web container)      │        └───────────────────┘
                     └──────────┬───────────┘
-              task (AMQP)      │        ▲ webhook (checkout.session.completed)
+              task (queue)     │        ▲ webhook (checkout.session.completed)
                     ┌──────────▼───────┐│
-                    │ RabbitMQ         ││        ┌────────┐
-                    └──────────┬───────┘└────────│ Stripe │
-                    ┌──────────▼───────┐         └────────┘
-                    │ Celery worker    │──▶ Redis (task results)
+                    │ Redis (broker +  ││        ┌────────┐
+                    │ task results)    │└────────│ Stripe │
+                    └──────────┬───────┘         └────────┘
+                    ┌──────────▼───────┐
+                    │ Celery worker    │
                     └──────────────────┘
 ```
 
-The stack is tuned for a small server: one Gunicorn worker with two threads, one Celery process, a 64 MB cap on Redis, and no service ports open to the internet except Caddy's.
+The stack is tuned for a small server: one Gunicorn worker with two threads, one Celery process, Redis doing double duty as broker and result store, a 64 MB cap on Redis, and no service ports open to the internet except Caddy's.
 
 ## Features
 
@@ -101,7 +102,7 @@ All store routes are under `/api/store/` and support the usual list, create, ret
 - Python 3.11, Django 4.2, Django REST Framework, Simple JWT, django-filter, drf-yasg
 - PostgreSQL (Supabase in production)
 - Stripe (Checkout Sessions and webhooks)
-- Celery 5 with RabbitMQ as the broker and Redis as the result backend
+- Celery 5 with Redis as the broker and result backend
 - Gunicorn, WhiteNoise for static files, Docker Compose, Caddy
 
 ## Project structure
@@ -120,7 +121,7 @@ alx-project-nexus/
     │   └── management/commands/seed.py   # fake data for development
     ├── users/                    # custom user model (email login), registration
     ├── Dockerfile
-    ├── docker-compose.yml        # web, Celery worker, RabbitMQ, Redis (+ optional Flower)
+    ├── docker-compose.yml        # web, Celery worker, Redis (+ optional Flower)
     └── requirements.txt
 ```
 
