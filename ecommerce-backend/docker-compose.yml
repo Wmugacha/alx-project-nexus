@@ -17,25 +17,10 @@ services:
     env_file:
       - .env
     depends_on:
-      - rabbitmq_app2
       - redis_app2
     networks:
       - portfolio-network
-
-  rabbitmq_app2:
-    image: rabbitmq:3-management
-    container_name: rabbitmq_app2
-    restart: unless-stopped
-    # Host port mappings removed for security and to prevent server conflicts.
-    # It remains fully accessible to your web and worker containers internally.
-    healthcheck:
-      test: ["CMD", "rabbitmqctl", "status"]
-      interval: 5s
-      timeout: 15s
-      retries: 5
-    networks:
-      - portfolio-network
-
+ 
   redis_app2:
     image: redis:alpine
     container_name: redis_app2
@@ -52,14 +37,14 @@ services:
   celery_worker_app2:
     build: .
     container_name: celery_worker_app2
-    # One child process instead of one per CPU, to save memory on the shared server
-    command: celery -A ecommerce_project worker --loglevel=info --concurrency=1
+    # One child process instead of one per CPU, to save memory on the shared server.
+    # Single worker, so skip gossip/mingle (worker-to-worker chatter over the broker).
+    command: celery -A ecommerce_project worker --loglevel=info --concurrency=1 --without-gossip --without-mingle
     restart: unless-stopped
     volumes:
       - .:/app
     env_file: .env
     depends_on:
-      - rabbitmq_app2
       - redis_app2
     networks:
       - portfolio-network
@@ -71,13 +56,13 @@ services:
     # and Flower has no login, so it must never be public
     profiles: ["monitoring"]
     environment:
-      # Updated broker URL to match the new rabbitmq container name
-      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq_app2:5672//
+      # Same Redis broker as the worker (redis_app2, database 0)
+      - CELERY_BROKER_URL=redis://redis_app2:6379/0
       - CELERY_FLOWER_URL=http://0.0.0.0:5555
     ports:
       - "127.0.0.1:5555:5555" # Reach it with an SSH tunnel: ssh -L 5555:localhost:5555 <server>
     depends_on:
-      - rabbitmq_app2
+      - redis_app2
       - celery_worker_app2
     networks:
       - portfolio-network
