@@ -200,11 +200,15 @@ SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
 
 # Celery Configuration
-# CELERY_BROKER_URL: points to the RabbitMQ service name defined in docker-compose.yml
-CELERY_BROKER_URL='amqp://guest:guest@rabbitmq_app2:5672//'
-
-# CELERY_RESULT_BACKEND: points to the Redis service name
-CELERY_RESULT_BACKEND = os.environ.get("REDIS_URL", 'redis://redis_app2:6379/0')
+# Redis is both the broker (task queue) and the result backend. It's the redis_app2
+# container, database 0 (Agritech uses database 1 on the same Redis).
+REDIS_URL = os.environ.get("REDIS_URL", "redis://redis_app2:6379/0")
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", REDIS_URL)
+CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", REDIS_URL)
+# Keep retrying if Redis isn't up yet when the worker starts (and silences Celery 5's warning)
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Results are only kept for debugging; expire them after an hour so they can't fill the 64 MB Redis
+CELERY_RESULT_EXPIRES = 3600
 
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
